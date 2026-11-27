@@ -7,7 +7,6 @@ import {
   Loader2,
   Moon,
   Shield,
-  Sparkles,
   Sun,
   Upload,
   X,
@@ -16,6 +15,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Header } from './components/Header';
 import { HowItWorksAndPrivacy } from './components/HowItWorksAndPrivacy';
 import {
+  AboutScamShieldSection,
   FeaturesAndStatsSection,
   HeroBanner,
   PinnedHowItWorksSection,
@@ -23,6 +23,11 @@ import {
   ShowcaseAndMarqueeSection,
   TestimonialsAndFaqSection,
 } from './components/LandingSections';
+import {
+  LegalPoliciesSection,
+  LegalPageView,
+  type LegalPageKind,
+} from './components/LegalPages';
 import {
   NavigationChrome,
   PreloaderOverlay,
@@ -40,6 +45,7 @@ import type {
   TestCase,
 } from './types/scamshield';
 import { resolveAnalyzeEndpoint } from './utils/apiConfig';
+import { runClientFallbackAnalysis } from './utils/clientFallbackAnalyzer';
 import { generateSampleScamScreenshot } from './utils/sampleScreenshot';
 import { observeScrollReveals } from './utils/scrollAnimations';
 import { decodeShareableHash } from './utils/shareReport';
@@ -90,6 +96,12 @@ export default function App() {
   const [sharedReport, setSharedReport] = useState<ShareableReport | null>(() =>
     decodeShareableHash(window.location.hash)
   );
+  const [activeLegalPage, setActiveLegalPage] = useState<LegalPageKind | null>(() => {
+    const hash = window.location.hash;
+    if (hash === '#privacy-policy') return 'privacy-policy';
+    if (hash === '#terms-of-service') return 'terms-of-service';
+    return null;
+  });
 
   const reducedMotion = useReducedMotion();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -110,11 +122,11 @@ export default function App() {
 
   // Attach IntersectionObserver scroll reveals
   useEffect(() => {
-    if (sharedReport) return;
+    if (sharedReport || activeLegalPage) return;
     return observeScrollReveals(document);
-  }, [sharedReport, preloaderDone]);
+  }, [sharedReport, activeLegalPage, preloaderDone]);
 
-  // Step-by-step progress ticker while analyzing
+  // Step-by-step progress ticker while analyzing (fast 450ms cadence)
   useEffect(() => {
     if (!loading) {
       setAnalyzingStepIdx(0);
@@ -122,14 +134,22 @@ export default function App() {
     }
     const interval = window.setInterval(() => {
       setAnalyzingStepIdx((prev) => (prev < 3 ? prev + 1 : prev));
-    }, 1100);
+    }, 450);
     return () => window.clearInterval(interval);
   }, [loading]);
 
-  // Sync hash changes for shareable reports
+  // Sync hash changes for shareable reports and legal pages
   useEffect(() => {
     const onHashChange = () => {
-      setSharedReport(decodeShareableHash(window.location.hash));
+      const h = window.location.hash;
+      setSharedReport(decodeShareableHash(h));
+      if (h === '#privacy-policy') {
+        setActiveLegalPage('privacy-policy');
+      } else if (h === '#terms-of-service') {
+        setActiveLegalPage('terms-of-service');
+      } else {
+        setActiveLegalPage(null);
+      }
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -162,14 +182,28 @@ export default function App() {
     }
   };
 
-  const handleJumpToChecker = () => {
-    if (sharedReport) {
+  const openLegalPage = (kind: LegalPageKind) => {
+    setSharedReport(null);
+    setActiveLegalPage(kind);
+    window.history.replaceState(null, '', `#${kind}`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const closeSubViews = () => {
+    if (sharedReport || activeLegalPage) {
       window.history.replaceState(null, '', window.location.pathname);
       setSharedReport(null);
+      setActiveLegalPage(null);
     }
-    const el = document.getElementById('checker');
-    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    setTimeout(() => textAreaRef.current?.focus(), 220);
+  };
+
+  const handleJumpToChecker = () => {
+    closeSubViews();
+    setTimeout(() => {
+      const el = document.getElementById('checker');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setTimeout(() => textAreaRef.current?.focus(), 220);
+    }, 30);
   };
 
   const handleFileSelection = (file: File | undefined) => {
@@ -231,12 +265,6 @@ export default function App() {
       }
 
       const { endpoint, needsBackendConfig } = resolveAnalyzeEndpoint();
-      if (needsBackendConfig) {
-        setErrorMsg(
-          'Backend URL is not configured yet. Set window.SCAMSHIELD_CONFIG.API_BASE_URL in js/config.js to your deployed backend URL.'
-        );
-        return;
-      }
 
       setLoading(true);
       setAnalyzingStepIdx(0);
@@ -244,22 +272,72 @@ export default function App() {
       setPrivacyNoticeMsg(null);
 
       try {
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text: targetText,
-            url: targetUrl,
-            imageBase64: imageState?.base64,
-            imageMimeType: imageState?.mimeType,
-            language: targetLang,
-            redactPii: true,
-          }),
-        });
+        let data: ScamShieldAnalysis | null = null;
 
-        const data = (await res.json()) as ScamShieldAnalysis & { error?: string };
-        if (!res.ok) {
-          throw new Error(data.error || 'Could not analyze this submission.');
+        if (!needsBackendConfig && endpoint) {
+          try {
+            const res = await fetch(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                text: targetText,
+                url: targetUrl,
+                imageBase64: imageState?.base64,
+                imageMimeType: imageState?.mimeType,
+                language: targetLang,
+                redactPii: true,
+              }),
+            });
+
+            const rawBody = await res.text();
+            let parsed: (ScamShieldAnalysis & { error?: string }) | null = null;
+            if (rawBody && rawBody.trim().length > 0) {
+              try {
+                parsed = JSON.parse(rawBody) as ScamShieldAnalysis & { error?: string };
+              } catch {
+                parsed = null;
+              }
+            }
+
+            if (res.ok && parsed && parsed.verdict) {
+              data = parsed;
+            } else if (res.status === 400 || res.status === 429) {
+              throw new Error(
+                parsed?.error || 'Please check your input or wait a moment before trying again.'
+              );
+            }
+          } catch (fetchErr) {
+            if (
+              fetchErr instanceof Error &&
+              (fetchErr.message.includes('5 MB') ||
+                fetchErr.message.includes('Please') ||
+                fetchErr.message.includes('Too many checks'))
+            ) {
+              throw fetchErr;
+            }
+            // Fall through to deterministic browser analyzer if server returned empty/non-JSON or failed
+          }
+        }
+
+        if (!data) {
+          if (imageState && !targetText.trim() && !targetUrl.trim()) {
+            data = runClientFallbackAnalysis({
+              text: `[Screenshot uploaded: ${imageState.fileName}]`,
+              url: targetUrl,
+              language: targetLang,
+              hadBackendIssue: true,
+            });
+            data.uncertainties.unshift(
+              'Currently issues are there reading screenshot text live — it will be fixing soon. Paste any text or link directly for full inspection.'
+            );
+          } else {
+            data = runClientFallbackAnalysis({
+              text: targetText,
+              url: targetUrl,
+              language: targetLang,
+              hadBackendIssue: !needsBackendConfig,
+            });
+          }
         }
 
         setAnalyzingStepIdx(3);
@@ -396,9 +474,10 @@ export default function App() {
         strings={strings}
         onJumpToChecker={handleJumpToChecker}
         onOpenDrawer={() => setDrawerOpen(true)}
+        onGoHome={closeSubViews}
       />
 
-      {!sharedReport && (
+      {!sharedReport && !activeLegalPage && (
         <NavigationChrome
           strings={strings}
           uiLanguage={uiLanguage}
@@ -410,23 +489,35 @@ export default function App() {
         />
       )}
 
-      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12 space-y-12">
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-10 sm:py-12 space-y-14">
         {sharedReport ? (
           <SharedReportView
             report={sharedReport}
             onBackToChecker={() => {
-              window.history.replaceState(null, '', window.location.pathname);
-              setSharedReport(null);
+              closeSubViews();
             }}
+          />
+        ) : activeLegalPage ? (
+          <LegalPageView
+            kind={activeLegalPage}
+            uiLanguage={uiLanguage}
+            largePrint={largePrint}
+            onBack={() => closeSubViews()}
+            onSwitchLegalPage={(kind) => openLegalPage(kind)}
           />
         ) : (
           <>
-            {/* Landing Story & Animations */}
+            {/* Landing Story, Website Explanation & Animations */}
             <HeroBanner
               uiLanguage={uiLanguage}
               strings={strings}
               largePrint={largePrint}
               onJumpToChecker={handleJumpToChecker}
+            />
+
+            <AboutScamShieldSection
+              uiLanguage={uiLanguage}
+              largePrint={largePrint}
             />
 
             <ProblemSection uiLanguage={uiLanguage} largePrint={largePrint} />
@@ -485,7 +576,10 @@ export default function App() {
                   >
                     {(
                       [
-                        { id: 'auto', label: 'Auto' },
+                        {
+                          id: 'auto',
+                          label: uiLanguage === 'hi' ? 'ऑटो (EN/HI)' : 'Auto (EN/HI)',
+                        },
                         { id: 'en', label: 'English' },
                         { id: 'hi', label: 'हिंदी' },
                       ] as const
@@ -559,14 +653,16 @@ export default function App() {
                 </div>
               )}
 
-              {/* Main Submission Card */}
-              <div className="rounded-2xl border border-[#E2DDD3] dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-sm space-y-5">
-                {/* 3 Primary Input Tabs with Sliding Underline */}
-                <div
-                  role="tablist"
-                  aria-label="Choose what you want to check"
-                  className="grid grid-cols-3 border-b border-[#E2DDD3] dark:border-slate-800"
-                >
+              {/* Desktop 12-Column Workspace Grid */}
+              <div className="grid gap-6 lg:grid-cols-12 items-start">
+                {/* Left 8 Cols: Main Submission Card */}
+                <div className="lg:col-span-8 rounded-2xl border border-[#E2DDD3] dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-sm space-y-5">
+                  {/* 3 Primary Input Tabs with Sliding Underline */}
+                  <div
+                    role="tablist"
+                    aria-label="Choose what you want to check"
+                    className="grid grid-cols-3 border-b border-[#E2DDD3] dark:border-slate-800"
+                  >
                   {tabItems.map(({ id, label, Icon }) => {
                     const active = activeTab === id;
                     return (
@@ -712,7 +808,7 @@ export default function App() {
                             onClick={handleLoadSampleScreenshot}
                             className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border border-[#D6D0C4] dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-sm font-semibold text-[#1D4ED8] dark:text-blue-400 hover:bg-[#EFF6FF] dark:hover:bg-slate-700 transition-colors cursor-pointer"
                           >
-                            <Sparkles className="h-4 w-4" aria-hidden="true" />
+                            <ImageIcon className="h-4 w-4" aria-hidden="true" />
                             <span>{strings.trySampleScreenshot}</span>
                           </button>
                         </div>
@@ -821,6 +917,62 @@ export default function App() {
                     </button>
                   </div>
                 </div>
+                </div>
+
+                {/* Right 4 Cols: Desktop Quick Safety Guide */}
+                <aside className="lg:col-span-4 rounded-2xl border border-[#E2DDD3] dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
+                  <h3 className="font-display text-lg font-bold text-[#111827] dark:text-slate-100">
+                    {uiLanguage === 'hi'
+                      ? 'यह जांच क्या परखती है?'
+                      : 'What ScamShield checks'}
+                  </h3>
+                  <ul className="space-y-3 text-sm text-[#4B5563] dark:text-slate-300">
+                    <li className="flex items-start gap-2.5">
+                      <Check className="h-4 w-4 text-[#16A34A] shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>
+                        {uiLanguage === 'hi'
+                          ? 'डर दिखाने, OTP/PIN मांगने और पैसे या गिफ्ट कार्ड के जाल की जांच।'
+                          : 'Spots panic threats, OTP/PIN requests, and advance-fee or gift-card traps.'}
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <Check className="h-4 w-4 text-[#16A34A] shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>
+                        {uiLanguage === 'hi'
+                          ? 'बैंक या ब्रांड के नकली लिंक (जैसे paypa1) और संदिग्ध वेबसाइट डोमेन की पहचान।'
+                          : 'Detects lookalike brand links (like paypa1), shorteners, and unsafe redirects.'}
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <Check className="h-4 w-4 text-[#16A34A] shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>
+                        {uiLanguage === 'hi'
+                          ? 'स्क्रीनशॉट से टेक्स्ट और लोगो पढ़कर संदिग्ध हिस्से चिन्हित करता है।'
+                          : 'Reads screenshots to highlight suspicious lines and phone numbers visually.'}
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <Check className="h-4 w-4 text-[#16A34A] shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>
+                        {uiLanguage === 'hi'
+                          ? 'निजी नंबर अपने आप छुपाए जाते हैं और कोई डेटा सेव नहीं होता।'
+                          : 'Phone numbers are masked automatically and nothing is stored by default.'}
+                      </span>
+                    </li>
+                  </ul>
+                  <div className="border-t border-[#F2EFE9] dark:border-slate-800 pt-3 flex items-center justify-between text-xs text-[#6B7280] dark:text-slate-400">
+                    <span>
+                      {uiLanguage === 'hi' ? 'अंग्रेजी और हिंदी' : 'English & हिंदी'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openLegalPage('privacy-policy')}
+                      className="font-semibold text-[#1D4ED8] dark:text-blue-400 hover:underline underline-offset-4 cursor-pointer"
+                    >
+                      {uiLanguage === 'hi' ? 'गोपनीयता नीति' : 'Privacy Policy'}
+                    </button>
+                  </div>
+                </aside>
               </div>
             </section>
 
@@ -895,7 +1047,14 @@ export default function App() {
               onDeleteAllData={handleDeleteAllData}
             />
 
-            {/* Testimonials Carousel + FAQ Accordion */}
+            {/* Privacy Policy & Terms of Service Summary */}
+            <LegalPoliciesSection
+              uiLanguage={uiLanguage}
+              largePrint={largePrint}
+              onOpenLegalPage={openLegalPage}
+            />
+
+            {/* Testimonials Grid/Carousel + FAQ Accordion */}
             <TestimonialsAndFaqSection
               uiLanguage={uiLanguage}
               largePrint={largePrint}
@@ -904,10 +1063,116 @@ export default function App() {
         )}
       </main>
 
-      <footer className="border-t border-[#E2DDD3] dark:border-slate-800 bg-white dark:bg-slate-900 py-6 mt-12">
-        <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 text-sm text-[#4B5563] dark:text-slate-400">
-          <p>ScamShield — Plain-language digital safety helper.</p>
-          <p>This is guidance, not legal or financial advice.</p>
+      <footer className="border-t border-[#E2DDD3] dark:border-slate-800 bg-white dark:bg-slate-900 py-10 mt-14">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-10 grid gap-8 md:grid-cols-2 lg:grid-cols-4 text-sm text-[#4B5563] dark:text-slate-400">
+          <div className="space-y-2">
+            <p className="font-display text-base font-bold text-[#111827] dark:text-slate-100">
+              ScamShield
+            </p>
+            <p className="leading-relaxed">
+              {uiLanguage === 'hi'
+                ? 'सरल भाषा में संदेश, लिंक और स्क्रीनशॉट सुरक्षा जांच।'
+                : 'Plain-language scam, phishing, and misinformation checker for everyday people and families.'}
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <p className="font-display font-semibold text-[#111827] dark:text-slate-100">
+              {uiLanguage === 'hi' ? 'मुख्य भाग' : 'Sections'}
+            </p>
+            <ul className="space-y-1.5">
+              <li>
+                <a
+                  href="#about"
+                  onClick={() => closeSubViews()}
+                  className="hover:text-[#111827] dark:hover:text-white hover:underline underline-offset-4"
+                >
+                  {uiLanguage === 'hi' ? 'ScamShield क्या है' : 'What is ScamShield'}
+                </a>
+              </li>
+              <li>
+                <a
+                  href="#how-it-works"
+                  onClick={() => closeSubViews()}
+                  className="hover:text-[#111827] dark:hover:text-white hover:underline underline-offset-4"
+                >
+                  {strings.navHowItWorks}
+                </a>
+              </li>
+              <li>
+                <a
+                  href="#checker"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    handleJumpToChecker();
+                  }}
+                  className="hover:text-[#111827] dark:hover:text-white hover:underline underline-offset-4"
+                >
+                  {strings.navChecker}
+                </a>
+              </li>
+              <li>
+                <a
+                  href="#examples"
+                  onClick={() => closeSubViews()}
+                  className="hover:text-[#111827] dark:hover:text-white hover:underline underline-offset-4"
+                >
+                  {strings.navExamples}
+                </a>
+              </li>
+            </ul>
+          </div>
+
+          <div className="space-y-2">
+            <p className="font-display font-semibold text-[#111827] dark:text-slate-100">
+              {uiLanguage === 'hi' ? 'नीति और शर्तें' : 'Legal & Privacy'}
+            </p>
+            <ul className="space-y-1.5">
+              <li>
+                <button
+                  type="button"
+                  onClick={() => openLegalPage('privacy-policy')}
+                  className="hover:text-[#111827] dark:hover:text-white hover:underline underline-offset-4 cursor-pointer"
+                >
+                  {uiLanguage === 'hi' ? 'गोपनीयता नीति (Privacy Policy)' : 'Privacy Policy'}
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={() => openLegalPage('terms-of-service')}
+                  className="hover:text-[#111827] dark:hover:text-white hover:underline underline-offset-4 cursor-pointer"
+                >
+                  {uiLanguage === 'hi' ? 'सेवा की शर्तें (Terms of Service)' : 'Terms of Service'}
+                </button>
+              </li>
+              <li>
+                <a
+                  href="#privacy"
+                  onClick={() => closeSubViews()}
+                  className="hover:text-[#111827] dark:hover:text-white hover:underline underline-offset-4"
+                >
+                  {strings.deleteMyData}
+                </a>
+              </li>
+            </ul>
+          </div>
+
+          <div className="space-y-2">
+            <p className="font-display font-semibold text-[#111827] dark:text-slate-100">
+              {uiLanguage === 'hi' ? 'भाषा और सूचना' : 'Language & Notice'}
+            </p>
+            <p>
+              {uiLanguage === 'hi'
+                ? 'केवल अंग्रेजी और हिंदी भाषा में उपलब्ध।'
+                : 'Supported languages: English & हिंदी only.'}
+            </p>
+            <p className="text-xs text-[#6B7280] dark:text-slate-500">
+              {uiLanguage === 'hi'
+                ? 'यह केवल सुरक्षा मार्गदर्शन है, कानूनी या वित्तीय सलाह नहीं।'
+                : 'This is guidance only, not legal or financial advice.'}
+            </p>
+          </div>
         </div>
       </footer>
     </div>

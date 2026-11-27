@@ -1,3 +1,4 @@
+import { ThinkingLevel } from '@google/genai';
 import type { FactCheckSource, MisinformationReport } from '../../src/types/scamshield.ts';
 import { GEMINI_MODEL, getGeminiClient } from '../lib/geminiClient.ts';
 
@@ -22,8 +23,7 @@ const MANIPULATION_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
 
 /**
  * Step D: Detects news/claim-style content and uses Gemini with Google Search
- * grounding to cross-check factual claims against trusted fact-checkers and
- * official announcements. Never guesses when unverified.
+ * grounding (low-thinking, timeout-guarded) to cross-check factual claims.
  */
 export async function checkMisinformation(
   redactedText: string,
@@ -50,28 +50,30 @@ export async function checkMisinformation(
     const claimsContext =
       candidateClaims.length > 0
         ? candidateClaims.join('\n- ')
-        : redactedText.slice(0, 600);
+        : redactedText.slice(0, 500);
 
     const prompt = [
-      'You are performing Step D (Fact-Checking & Misinformation Verification) for ScamShield.',
-      'Check the main factual claims below using Google Search grounding.',
-      'Rules:',
-      '- Rely ONLY on reliable news outlets, official government portals, or recognized fact-checkers (e.g., PIB Fact Check, Alt News, BoomLive, Snopes, Reuters, AP, WHO).',
-      '- If you find clear debunking or confirmation, state it concisely in 2-4 plain sentences.',
-      '- If there is NOT enough reliable evidence either way, explicitly state that the claim is UNVERIFIED rather than guessing.',
+      'Fact-check the claim below briefly (2-3 simple sentences) using Google Search grounding.',
+      'Rely ONLY on trusted news, official govt portals, or fact-checkers. If unclear, say UNVERIFIED.',
       pageTitle ? `Linked page title: ${pageTitle}` : '',
-      `Content / Claims to verify:\n- ${claimsContext}`,
+      `Claim:\n- ${claimsContext}`,
     ]
       .filter(Boolean)
       .join('\n\n');
 
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: prompt,
-      config: {
-        tools: [{ googleSearch: {} }],
-      },
-    });
+    const response = await Promise.race([
+      ai.models.generateContent({
+        model: GEMINI_MODEL,
+        contents: prompt,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          tools: [{ googleSearch: {} }],
+        },
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Fact-check timeout')), 3500)
+      ),
+    ]);
 
     const rawChunks =
       response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
@@ -87,7 +89,7 @@ export async function checkMisinformation(
           uri: web.uri,
         });
       }
-      if (sources.length >= 5) break;
+      if (sources.length >= 4) break;
     }
 
     return {
@@ -105,7 +107,7 @@ export async function checkMisinformation(
       hasFactualClaims: true,
       claimsChecked: candidateClaims,
       assessment:
-        'Live fact-check search was unavailable; treat unverified viral claims with caution.',
+        'Live fact-check search took too long or was unavailable; treat unverified viral claims with caution.',
       manipulationSignals,
       sources: [],
     };

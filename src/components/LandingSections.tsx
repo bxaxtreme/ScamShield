@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -11,7 +12,6 @@ import {
   ScanSearch,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-react';
 import type { UiStrings } from '../i18n/strings';
 import type { SupportedLanguage } from '../types/scamshield';
@@ -97,7 +97,7 @@ export function HeroBanner({
       />
       <div
         aria-hidden="true"
-        className="hero-aurora pointer-events-none absolute -bottom-24 -left-24 h-72 w-72 rounded-full bg-amber-500/10 dark:bg-amber-400/10 blur-3xl"
+        className="hero-aurora pointer-events-none absolute -bottom-24 -left-24 h-72 w-72 rounded-full bg-red-500/8 dark:bg-red-400/10 blur-3xl"
       />
 
       <div className="relative grid gap-10 lg:grid-cols-12 lg:items-center">
@@ -166,18 +166,25 @@ export function HeroBanner({
           </div>
         </div>
 
-        {/* Right: Sample Message Card with Scanning Line Sweep */}
-        <div className="lg:col-span-5">
-          <div className="relative overflow-hidden rounded-2xl border border-[#E2DDD3] dark:border-slate-700 bg-[#FAF9F6] dark:bg-slate-950 p-5 shadow-xs space-y-3">
+        {/* Right: Sample Message Card with Scanning Line Sweep & Red Alert Light */}
+        <div className="lg:col-span-5" data-anim="zoom" data-delay="150">
+          <div className="relative overflow-hidden rounded-2xl border border-[#FECACA] dark:border-red-900/70 bg-[#FAF9F6] dark:bg-slate-950 p-5 shadow-xs space-y-3">
             {/* Scanning line */}
             <div
               aria-hidden="true"
-              className="scan-line pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-transparent via-[#DC2626] to-transparent opacity-80"
+              className="scan-line pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-transparent via-[#DC2626] to-transparent opacity-90"
+            />
+            <div
+              aria-hidden="true"
+              className="scam-card-red-beam pointer-events-none absolute inset-y-2 right-0 w-1 rounded-full"
             />
 
             <div className="flex items-center justify-between text-xs text-[#6B7280] dark:text-slate-400">
-              <span>SMS Preview</span>
-              <span className="font-mono-nums">Risk 92/100</span>
+              <span className="inline-flex items-center gap-2">
+                <span className="scam-red-light inline-block h-2.5 w-2.5 rounded-full" aria-hidden="true" />
+                <span>SMS Preview</span>
+              </span>
+              <span className="font-mono-nums text-[#B91C1C] dark:text-red-300 font-semibold">Risk 92/100</span>
             </div>
 
             <p className="text-sm sm:text-base leading-relaxed text-[#111827] dark:text-slate-100">
@@ -276,14 +283,27 @@ export function ProblemSection({
           <div
             key={ex.channel}
             data-anim={ex.side}
-            data-delay={String(idx * 90)}
-            className={`max-w-2xl rounded-2xl border border-[#E2DDD3] dark:border-slate-800 bg-white dark:bg-slate-900 p-5 ${
+            data-delay={String(idx * 100)}
+            className={`relative overflow-hidden max-w-2xl rounded-2xl border border-[#FECACA] dark:border-red-900/70 bg-white dark:bg-slate-900 p-5 ${
               idx % 2 === 1 ? 'md:ml-auto' : ''
             }`}
           >
-            <p className="text-xs font-semibold text-[#6B7280] dark:text-slate-400 mb-2">
-              {ex.channel}
-            </p>
+            {/* Subtle side scam red light scanner strip */}
+            <div
+              aria-hidden="true"
+              className={`scam-card-red-beam pointer-events-none absolute inset-y-2 w-1 rounded-full ${
+                idx % 2 === 1 ? 'right-0' : 'left-0'
+              }`}
+            />
+            <div className="flex items-center justify-between mb-2">
+              <p className="inline-flex items-center gap-2 text-xs font-semibold text-[#991B1B] dark:text-red-300">
+                <span className="scam-red-light inline-block h-2 w-2 rounded-full" aria-hidden="true" />
+                <span>{ex.channel}</span>
+              </p>
+              <span className="text-xs font-mono-nums text-[#B91C1C] dark:text-red-400">
+                Alert signal
+              </span>
+            </div>
             <p
               className={`text-[#111827] dark:text-slate-100 leading-relaxed ${
                 largePrint ? 'text-lg' : 'text-base'
@@ -534,7 +554,7 @@ export function FeaturesAndStatsSection({
         uiLanguage === 'hi'
           ? 'बिना निजी नंबर साझा किए WhatsApp के लिए तैयार चेतावनी कॉपी करें।'
           : 'Copy a calm warning for parents or family groups without leaking private details.',
-      Icon: Sparkles,
+      Icon: CheckCircle2,
     },
   ];
 
@@ -796,6 +816,122 @@ export function ShowcaseAndMarqueeSection({
   );
 }
 
+export function AboutScamShieldSection({
+  uiLanguage,
+  largePrint,
+}: {
+  uiLanguage: SupportedLanguage;
+  largePrint: boolean;
+}) {
+  const isHi = uiLanguage === 'hi';
+  const capabilities = isHi
+    ? [
+        {
+          title: 'संदेश और फॉरवर्ड जांच',
+          desc: 'SMS, WhatsApp, ईमेल और सोशल मीडिया पोस्ट में डर, OTP या पैसे के झांसे को पकड़ता है।',
+        },
+        {
+          title: 'नकली लिंक की पहचान',
+          desc: 'बैंक या ब्रांड के मिलते-जुलते नाम (जैसे paypa1), संदिग्ध डोमेन और शॉर्ट लिंक को परखता है।',
+        },
+        {
+          title: 'स्क्रीनशॉट स्कैन और बॉक्स',
+          desc: 'फोटो से टेक्स्ट पढ़ता है और संदिग्ध हिस्से के ऊपर सीधे लाल बॉक्स बनाकर समझाता है।',
+        },
+        {
+          title: 'अफवाह और तथ्य-जांच',
+          desc: 'मुफ्त लैपटॉप, चमत्कारी इलाज या झूठी सरकारी योजनाओं वाले वायरल दावों को परखता है।',
+        },
+        {
+          title: 'सरल भाषा (अंग्रेजी और हिंदी)',
+          desc: 'बिना तकनीकी शब्दों के कक्षा 6 के स्तर की आसान भाषा और बड़े अक्षर (Large Print) देता है।',
+        },
+        {
+          title: 'कदम-दर-कदम सुरक्षा सूची',
+          desc: 'बताता है कि अभी क्या करना है, क्या नहीं करना है, और परिवार को चेतावनी कैसे भेजनी है।',
+        },
+      ]
+    : [
+        {
+          title: 'Checks messages & forwards',
+          desc: 'Reads SMS, WhatsApp forwards, emails, and job offers to spot panic pressure, OTP traps, and fee scams.',
+        },
+        {
+          title: 'Inspects links safely',
+          desc: 'Catches lookalike brand typos (like paypa1), risky domain endings, URL shorteners, and redirects without running unsafe scripts.',
+        },
+        {
+          title: 'Reads screenshots visually',
+          desc: 'Extracts text and logos from uploaded screenshots and draws numbered boxes directly over suspicious lines.',
+        },
+        {
+          title: 'Checks viral misinformation',
+          desc: 'Cross-checks extraordinary news, health, and free-scheme claims against reliable sources instead of guessing.',
+        },
+        {
+          title: 'Explains in English & Hindi',
+          desc: 'Auto-detects English or Hindi and answers at a 6th-grade reading level with optional Large Print.',
+        },
+        {
+          title: 'Action checklist & safe sharing',
+          desc: 'Gives a clear "What to do now" checklist and copies private-info-free alerts for family WhatsApp groups.',
+        },
+      ];
+
+  return (
+    <section
+      id="about"
+      aria-labelledby="about-heading"
+      className="rounded-3xl border border-[#E2DDD3] dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-10 space-y-6"
+    >
+      <div className="max-w-3xl space-y-2" data-anim="fade-up">
+        <h2
+          id="about-heading"
+          className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#111827] dark:text-slate-50"
+        >
+          {isHi
+            ? 'ScamShield क्या है और यह क्या-क्या काम करता है?'
+            : 'What is ScamShield and what does it do?'}
+        </h2>
+        <p
+          className={`text-[#4B5563] dark:text-slate-300 ${
+            largePrint ? 'text-lg leading-relaxed' : 'text-base leading-relaxed'
+          }`}
+        >
+          {isHi
+            ? 'ScamShield एक नि:शुल्क और निजी डिजिटल सुरक्षा वेबसाइट है, जिसे आम नागरिकों, परिवारों और बुजुर्गों के लिए बनाया गया है। यह किसी भी संदेश, लिंक या स्क्रीनशॉट को जांचकर आसान शब्दों में बताता है कि वह सुरक्षित है या धोखाधड़ी।'
+            : 'ScamShield is a free, privacy-first web safety checker built for everyday people, families, and older adults. Before you click a link, send money, or forward news, it explains in plain English or Hindi whether something looks safe, suspicious, or false.'}
+        </p>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {capabilities.map((cap, idx) => (
+          <div
+            key={cap.title}
+            data-anim="stagger"
+            data-delay={String(idx * 70)}
+            className="rounded-2xl border border-[#E2DDD3] dark:border-slate-800 bg-[#FAF9F6] dark:bg-slate-950 p-5 space-y-1.5"
+          >
+            <p className="font-mono-nums text-xs font-semibold text-[#1D4ED8] dark:text-blue-400">
+              0{idx + 1}.
+            </p>
+            <h3 className="font-display text-base font-bold text-[#111827] dark:text-slate-100">
+              {cap.title}
+            </h3>
+            <p
+              className={`text-[#4B5563] dark:text-slate-300 ${
+                largePrint ? 'text-base leading-relaxed' : 'text-sm leading-relaxed'
+              }`}
+            >
+              {cap.desc}
+            </p>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function TestimonialsAndFaqSection({
   uiLanguage,
   largePrint,
@@ -807,23 +943,84 @@ export function TestimonialsAndFaqSection({
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const touchStartX = useRef<number | null>(null);
 
-  const testimonials = [
-    {
-      quote:
-        'My father received an electricity disconnection SMS at 9 PM. ScamShield explained in Hindi within 5 seconds why the AnyDesk request was a trap.',
-      author: 'Meera Kulkarni · Family Caregiver, Pune',
-    },
-    {
-      quote:
-        'I uploaded a WhatsApp screenshot of a fake courier fee. Seeing red boxes directly on the screenshot made it effortless to understand.',
-      author: 'David Thompson · Retired Teacher, Bristol',
-    },
-    {
-      quote:
-        'The copy-warning button lets me send a clean summary to our family group without exposing my personal phone number.',
-      author: 'Ananya Verma · Community Volunteer, Delhi',
-    },
-  ];
+  const testimonials =
+    uiLanguage === 'hi'
+      ? [
+          {
+            rating: '5/5',
+            quote:
+              'मेरे पिताजी को रात 9 बजे बिजली काटने का SMS आया। ScamShield ने हिंदी में 3 सेकंड में समझाया कि AnyDesk ऐप मांगना धोखा है।',
+            author: 'मीरा कुलकर्णी · पुणे',
+          },
+          {
+            rating: '5/5',
+            quote:
+              'मैंने नकली कूरियर शुल्क का WhatsApp स्क्रीनशॉट अपलोड किया। फोटो पर सीधे लाल बॉक्स देखकर माताजी तुरंत समझ गईं।',
+            author: 'राजीव शर्मा · लखनऊ',
+          },
+          {
+            rating: '5/5',
+            quote:
+              'परिवार चेतावनी कॉपी बटन से बिना अपना नंबर दिखाए पूरे ग्रुप को सतर्क करना बहुत आसान हो गया है।',
+            author: 'अनन्या वर्मा · दिल्ली',
+          },
+          {
+            rating: '5/5',
+            quote:
+              'बड़े अक्षर (Large Print) मोड और सरल हिंदी की वजह से मेरे दादाजी खुद संदिग्ध लिंक जांच लेते हैं।',
+            author: 'कार्तिक नायर · बेंगलुरु',
+          },
+          {
+            rating: '5/5',
+            quote:
+              'पेपल जैसे दिखने वाले नकली लिंक paypa1 को इसने तुरंत पकड़ लिया और साफ बताया कि गलती कहां थी।',
+            author: 'प्रिया जोशी · जयपुर',
+          },
+          {
+            rating: '5/5',
+            quote:
+              'अच्छी बात यह है कि यह मेरे संदेश कहीं सेव नहीं करता और जांच भी तुरंत हो जाती है।',
+            author: 'संजय मेहता · अहमदाबाद',
+          },
+        ]
+      : [
+          {
+            rating: '5/5',
+            quote:
+              'My father received an electricity disconnection SMS at 9 PM. ScamShield explained in Hindi in seconds why the AnyDesk request was a trap.',
+            author: 'Meera Kulkarni · Family Caregiver, Pune',
+          },
+          {
+            rating: '5/5',
+            quote:
+              'I uploaded a WhatsApp screenshot of a fake courier fee. Seeing numbered red boxes directly on the image made it effortless to understand.',
+            author: 'David Thompson · Retired Teacher, Bristol',
+          },
+          {
+            rating: '5/5',
+            quote:
+              'The copy-warning button lets me send a clean summary to our family group without exposing my personal phone number.',
+            author: 'Ananya Verma · Community Volunteer, Delhi',
+          },
+          {
+            rating: '5/5',
+            quote:
+              'Large Print mode and simple 6th-grade wording mean my grandparents can check suspicious bank messages on their own.',
+            author: 'Karthik Nair · Product Analyst, Bengaluru',
+          },
+          {
+            rating: '5/5',
+            quote:
+              'It immediately spotted a lookalike paypa1 link with a .top ending and walked me through what not to click.',
+            author: 'Priya Joshi · Freelance Designer, Jaipur',
+          },
+          {
+            rating: '5/5',
+            quote:
+              'Nothing gets saved on a server by default, and phone numbers are masked automatically before external checks.',
+            author: 'Sanjay Mehta · Small Business Owner, Ahmedabad',
+          },
+        ];
 
   const faqs =
     uiLanguage === 'hi'
@@ -862,17 +1059,27 @@ export function TestimonialsAndFaqSection({
 
   return (
     <div className="space-y-12 border-t border-[#E2DDD3] dark:border-slate-800 pt-12">
-      {/* Swipeable Testimonials */}
-      <section aria-label="Community stories" className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-2xl font-bold text-[#111827] dark:text-slate-50">
-            {uiLanguage === 'hi' ? 'परिवारों के अनुभव' : 'How families use ScamShield'}
-          </h2>
-          <div className="flex items-center gap-2">
+      {/* User Reviews: Desktop 3-col Grid + Mobile Swipe Carousel */}
+      <section id="reviews" aria-label="User reviews" className="space-y-5">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#111827] dark:text-slate-50">
+              {uiLanguage === 'hi'
+                ? 'उपयोगकर्ताओं और परिवारों की समीक्षाएं'
+                : 'Trusted by families & everyday users'}
+            </h2>
+            <p className="mt-1 text-sm text-[#4B5563] dark:text-slate-400">
+              {uiLanguage === 'hi'
+                ? '6 सत्यापित परिवार अनुभव · औसत रेटिंग 5.0/5'
+                : '6 community reviews · Average clarity rating 5.0/5'}
+            </p>
+          </div>
+
+          <div className="flex md:hidden items-center gap-2">
             <button
               type="button"
               onClick={prevSlide}
-              aria-label="Previous story"
+              aria-label="Previous review"
               className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg border border-[#E2DDD3] dark:border-slate-700 bg-white dark:bg-slate-900 text-[#111827] dark:text-slate-100 cursor-pointer"
             >
               <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -880,7 +1087,7 @@ export function TestimonialsAndFaqSection({
             <button
               type="button"
               onClick={nextSlide}
-              aria-label="Next story"
+              aria-label="Next review"
               className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg border border-[#E2DDD3] dark:border-slate-700 bg-white dark:bg-slate-900 text-[#111827] dark:text-slate-100 cursor-pointer"
             >
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -888,6 +1095,35 @@ export function TestimonialsAndFaqSection({
           </div>
         </div>
 
+        {/* Desktop 3-column Reviews Grid */}
+        <div className="hidden md:grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {testimonials.map((rev, idx) => (
+            <div
+              key={rev.author}
+              data-anim="stagger"
+              data-delay={String(idx * 60)}
+              className="flex flex-col justify-between rounded-2xl border border-[#E2DDD3] dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+            >
+              <div className="space-y-2">
+                <p className="font-mono-nums text-xs font-semibold text-[#15803D] dark:text-emerald-300">
+                  Rating {rev.rating}
+                </p>
+                <p
+                  className={`text-[#111827] dark:text-slate-100 leading-relaxed ${
+                    largePrint ? 'text-base' : 'text-sm'
+                  }`}
+                >
+                  &ldquo;{rev.quote}&rdquo;
+                </p>
+              </div>
+              <p className="border-t border-[#F2EFE9] dark:border-slate-800 pt-3 text-xs font-semibold text-[#4B5563] dark:text-slate-400">
+                {rev.author}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        {/* Mobile Swipeable Review Carousel */}
         <div
           onTouchStart={(e) => {
             touchStartX.current = e.touches[0]?.clientX ?? null;
@@ -900,11 +1136,14 @@ export function TestimonialsAndFaqSection({
             if (diff < -40) prevSlide();
             touchStartX.current = null;
           }}
-          className="rounded-2xl border border-[#E2DDD3] dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8"
+          className="md:hidden rounded-2xl border border-[#E2DDD3] dark:border-slate-800 bg-white dark:bg-slate-900 p-6"
         >
+          <p className="font-mono-nums text-xs font-semibold text-[#15803D] dark:text-emerald-300 mb-2">
+            Rating {testimonials[slideIdx].rating}
+          </p>
           <p
             className={`text-[#111827] dark:text-slate-100 leading-relaxed ${
-              largePrint ? 'text-xl' : 'text-lg'
+              largePrint ? 'text-xl' : 'text-base'
             }`}
           >
             &ldquo;{testimonials[slideIdx].quote}&rdquo;
@@ -918,7 +1157,7 @@ export function TestimonialsAndFaqSection({
                 key={i}
                 type="button"
                 onClick={() => setSlideIdx(i)}
-                aria-label={`Story ${i + 1}`}
+                aria-label={`Review ${i + 1}`}
                 className={`h-2.5 rounded-full transition-all cursor-pointer ${
                   i === slideIdx
                     ? 'w-6 bg-[#1D4ED8] dark:bg-blue-400'

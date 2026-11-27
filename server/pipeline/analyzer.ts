@@ -1,3 +1,4 @@
+import { ThinkingLevel } from '@google/genai';
 import type {
   BoundingBox,
   ExtractedEntities,
@@ -8,6 +9,7 @@ import type {
 } from '../../src/types/scamshield.ts';
 import { GEMINI_MODEL, getGeminiClient } from '../lib/geminiClient.ts';
 import { extractEntitiesFromText, extractFromScreenshot } from './extractors.ts';
+import { buildDeterministicAnalysis } from './localFallback.ts';
 import { checkMisinformation } from './misinfoCheck.ts';
 import { buildScamShieldSystemPrompt, SCAMSHIELD_RESPONSE_SCHEMA } from './prompts.ts';
 import { detectLanguage, redactSensitivePii } from './redaction.ts';
@@ -28,11 +30,17 @@ const DISCLAIMERS: Record<SupportedLanguage, string> = {
   hi: 'यह केवल सुरक्षा मार्गदर्शन है, कानूनी या वित्तीय सलाह नहीं है।',
 };
 
+function hasUsableGeminiKey(): boolean {
+  const key = process.env.GEMINI_API_KEY?.trim();
+  return Boolean(key && key !== 'MY_GEMINI_API_KEY');
+}
+
 export async function runScamShieldPipeline(
   input: AnalyzeRequestInput
 ): Promise<ScamShieldAnalysis> {
   const startTime = Date.now();
   const redactPii = input.redactPii !== false;
+  const geminiReady = hasUsableGeminiKey();
 
   let combinedText = (input.text ?? '').trim();
   let boundingBoxes: BoundingBox[] = [];
@@ -40,34 +48,46 @@ export async function runScamShieldPipeline(
   let visionLogos: string[] = [];
   let visionUrls: string[] = [];
   let visionPhones: string[] = [];
+  let screenshotNote: string | null = null;
 
-  // Step A1: Screenshot OCR + Vision bounding boxes (if screenshot provided)
+  // Step A1: Screenshot OCR + Vision bounding boxes (when screenshot provided & Gemini available)
   if (input.imageBase64 && input.imageMimeType) {
-    const vision = await extractFromScreenshot(input.imageBase64, input.imageMimeType);
-    boundingBoxes = vision.boundingBoxes;
-    visionSenders = vision.senderNames;
-    visionLogos = vision.logosDetected;
-    visionUrls = vision.urlsFound;
-    visionPhones = vision.phonesFound;
+    if (geminiReady) {
+      try {
+        const vision = await extractFromScreenshot(input.imageBase64, input.imageMimeType);
+        boundingBoxes = vision.boundingBoxes;
+        visionSenders = vision.senderNames;
+        visionLogos = vision.logosDetected;
+        visionUrls = vision.urlsFound;
+        visionPhones = vision.phonesFound;
 
-    if (vision.extractedText) {
-      combinedText = combinedText
-        ? `${combinedText}\n\n[Extracted from screenshot]\n${vision.extractedText}`
-        : vision.extractedText;
+        if (vision.extractedText) {
+          combinedText = combinedText
+            ? `${combinedText}\n\n[Extracted from screenshot]\n${vision.extractedText}`
+            : vision.extractedText;
+        }
+      } catch {
+        screenshotNote =
+          'Screenshot OCR could not reach the vision service right now; any pasted text or links were still checked.';
+      }
+    } else {
+      screenshotNote =
+        'Screenshot text extraction requires a configured server vision key; pasted text and links still run without any key.';
     }
   }
 
-  // Include explicit pasted URL into analysis context
   const explicitUrl = (input.url ?? '').trim();
   if (explicitUrl && !combinedText.includes(explicitUrl)) {
     combinedText = combinedText ? `${combinedText}\n${explicitUrl}` : explicitUrl;
   }
 
   if (!combinedText && !explicitUrl) {
+    if (screenshotNote) {
+      throw new Error(screenshotNote);
+    }
     throw new Error('Please provide a message, a link, or a readable screenshot to analyze.');
   }
 
-  // Language detection & target response language
   const detectedLanguage = detectLanguage(combinedText);
   const responseLanguage: SupportedLanguage =
     input.language === 'en' || input.language === 'hi'
@@ -98,100 +118,145 @@ export async function runScamShieldPipeline(
   // Step B: Fast deterministic rule signals
   const ruleSignals = runRuleSignals(combinedText, entities);
 
-  // Redact personal PII before sending content to external LLM/Search services
+  // Redact personal PII before external LLM/Search calls
   const { redactedText, redactionCount } = redactPii
     ? redactSensitivePii(combinedText)
     : { redactedText: combinedText, redactionCount: 0 };
 
-  // Step C (URL analysis) & Step D (Misinformation check) run in parallel
-  const urlPromises = entities.urls.slice(0, 3).map((u) => analyzeUrlSafely(u));
+  // Step C (URL analysis) & Step D (Search grounding only when not already an obvious scam)
+  const ruleWeightSum = ruleSignals.reduce((acc, s) => acc + s.weight, 0);
+  const shouldRunMisinfo = geminiReady && ruleWeightSum < 55;
+  const urlPromises = entities.urls.slice(0, 2).map((u) => analyzeUrlSafely(u));
   const [urlSettled, misinfoSettled] = await Promise.all([
     Promise.allSettled(urlPromises),
-    checkMisinformation(redactedText, entities.factualClaims).catch(() => null),
+    shouldRunMisinfo
+      ? checkMisinformation(redactedText, entities.factualClaims).catch(() => null)
+      : Promise.resolve(null),
   ]);
 
   const urlReports: UrlReport[] = urlSettled
     .filter((r): r is PromiseFulfilledResult<UrlReport> => r.status === 'fulfilled')
     .map((r) => r.value);
 
-  // Step E: Structured LLM Reasoning
-  const ai = getGeminiClient();
-  const evidencePacket = {
-    submitted_text_for_analysis: redactedText.slice(0, 5000),
-    extracted_entities: {
-      urls: entities.urls,
-      money_amounts: entities.moneyAmounts,
-      deadlines: entities.deadlines,
-      sender_names: entities.senderNames,
-      logos_detected: entities.logosDetected,
-      phone_count_detected: entities.phones.length,
-      email_domains: entities.emails.map((e) => e.split('@')[1]).filter(Boolean),
-    },
-    rule_based_signals_step_b: ruleSignals.map((s) => ({
-      category: s.category,
-      title: s.title,
-      matched_text: s.matchedText,
-      explanation: s.description,
-    })),
-    url_analysis_step_c: urlReports,
-    misinformation_check_step_d: misinfoSettled,
-  };
-
-  const response = await ai.models.generateContent({
-    model: GEMINI_MODEL,
-    contents: `Analyze the following evidence packet and return STRICT JSON:\n\n${JSON.stringify(
-      evidencePacket,
-      null,
-      2
-    )}`,
-    config: {
-      systemInstruction: buildScamShieldSystemPrompt(responseLanguage),
-      responseMimeType: 'application/json',
-      responseSchema: SCAMSHIELD_RESPONSE_SCHEMA,
-    },
-  });
-
-  const rawJson = (response.text ?? '').trim();
-  if (!rawJson) {
-    throw new Error('The analysis service returned an empty response. Please try again.');
+  // If no Gemini API key is configured, immediately return full deterministic rule + URL analysis
+  if (!geminiReady) {
+    const fallbackResult = buildDeterministicAnalysis({
+      combinedText,
+      entities,
+      ruleSignals,
+      urlReports,
+      misinfoHint: misinfoSettled,
+      detectedLanguage,
+      responseLanguage,
+      piiRedactedCount: redactionCount,
+      startTime,
+    });
+    if (screenshotNote) {
+      fallbackResult.uncertainties.unshift(screenshotNote);
+    }
+    return fallbackResult;
   }
 
-  const llmOutput = JSON.parse(rawJson) as {
-    verdict: ScamShieldAnalysis['verdict'];
-    risk_score: number;
-    confidence: ScamShieldAnalysis['confidence'];
-    summary: string;
-    red_flags: ScamShieldAnalysis['red_flags'];
-    safe_signals: string[];
-    what_to_do: string[];
-    what_not_to_do: string[];
-    report_to: string[];
-    uncertainties: string[];
-  };
+  // Step E: Structured LLM Reasoning (with graceful deterministic fallback if API fails/throttles)
+  try {
+    const ai = getGeminiClient();
+    const evidencePacket = {
+      submitted_text_for_analysis: redactedText.slice(0, 5000),
+      extracted_entities: {
+        urls: entities.urls,
+        money_amounts: entities.moneyAmounts,
+        deadlines: entities.deadlines,
+        sender_names: entities.senderNames,
+        logos_detected: entities.logosDetected,
+        phone_count_detected: entities.phones.length,
+        email_domains: entities.emails.map((e) => e.split('@')[1]).filter(Boolean),
+      },
+      rule_based_signals_step_b: ruleSignals.map((s) => ({
+        category: s.category,
+        title: s.title,
+        matched_text: s.matchedText,
+        explanation: s.description,
+      })),
+      url_analysis_step_c: urlReports,
+      misinformation_check_step_d: misinfoSettled,
+    };
 
-  const clampedScore = Math.max(0, Math.min(100, Math.round(Number(llmOutput.risk_score) || 0)));
+    const response = await Promise.race([
+      ai.models.generateContent({
+        model: GEMINI_MODEL,
+        contents: `Analyze the following evidence packet and return STRICT JSON:\n\n${JSON.stringify(
+          evidencePacket
+        )}`,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          systemInstruction: buildScamShieldSystemPrompt(responseLanguage),
+          responseMimeType: 'application/json',
+          responseSchema: SCAMSHIELD_RESPONSE_SCHEMA,
+        },
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('LLM explanation timeout')), 8000)
+      ),
+    ]);
 
-  return {
-    verdict: llmOutput.verdict,
-    risk_score: clampedScore,
-    confidence: llmOutput.confidence,
-    summary: llmOutput.summary,
-    red_flags: Array.isArray(llmOutput.red_flags) ? llmOutput.red_flags : [],
-    safe_signals: Array.isArray(llmOutput.safe_signals) ? llmOutput.safe_signals : [],
-    what_to_do: Array.isArray(llmOutput.what_to_do) ? llmOutput.what_to_do : [],
-    what_not_to_do: Array.isArray(llmOutput.what_not_to_do) ? llmOutput.what_not_to_do : [],
-    report_to: Array.isArray(llmOutput.report_to) ? llmOutput.report_to : [],
-    uncertainties: Array.isArray(llmOutput.uncertainties) ? llmOutput.uncertainties : [],
-    detectedLanguage,
-    responseLanguage,
-    extractedText: combinedText,
-    entities,
-    ruleSignals,
-    urlReports,
-    misinformationReport: misinfoSettled,
-    boundingBoxes,
-    piiRedactedCount: redactionCount,
-    processingTimeMs: Date.now() - startTime,
-    disclaimer: DISCLAIMERS[responseLanguage],
-  };
+    const rawJson = (response.text ?? '').trim();
+    if (!rawJson) {
+      throw new Error('Empty model response');
+    }
+
+    const llmOutput = JSON.parse(rawJson) as {
+      verdict: ScamShieldAnalysis['verdict'];
+      risk_score: number;
+      confidence: ScamShieldAnalysis['confidence'];
+      summary: string;
+      red_flags: ScamShieldAnalysis['red_flags'];
+      safe_signals: string[];
+      what_to_do: string[];
+      what_not_to_do: string[];
+      report_to: string[];
+      uncertainties: string[];
+    };
+
+    const clampedScore = Math.max(0, Math.min(100, Math.round(Number(llmOutput.risk_score) || 0)));
+
+    return {
+      verdict: llmOutput.verdict,
+      risk_score: clampedScore,
+      confidence: llmOutput.confidence,
+      summary: llmOutput.summary,
+      red_flags: Array.isArray(llmOutput.red_flags) ? llmOutput.red_flags : [],
+      safe_signals: Array.isArray(llmOutput.safe_signals) ? llmOutput.safe_signals : [],
+      what_to_do: Array.isArray(llmOutput.what_to_do) ? llmOutput.what_to_do : [],
+      what_not_to_do: Array.isArray(llmOutput.what_not_to_do) ? llmOutput.what_not_to_do : [],
+      report_to: Array.isArray(llmOutput.report_to) ? llmOutput.report_to : [],
+      uncertainties: Array.isArray(llmOutput.uncertainties) ? llmOutput.uncertainties : [],
+      detectedLanguage,
+      responseLanguage,
+      extractedText: combinedText,
+      entities,
+      ruleSignals,
+      urlReports,
+      misinformationReport: misinfoSettled,
+      boundingBoxes,
+      piiRedactedCount: redactionCount,
+      processingTimeMs: Date.now() - startTime,
+      disclaimer: DISCLAIMERS[responseLanguage],
+    };
+  } catch {
+    const fallbackResult = buildDeterministicAnalysis({
+      combinedText,
+      entities,
+      ruleSignals,
+      urlReports,
+      misinfoHint: misinfoSettled,
+      detectedLanguage,
+      responseLanguage,
+      piiRedactedCount: redactionCount,
+      startTime,
+    });
+    if (screenshotNote) {
+      fallbackResult.uncertainties.unshift(screenshotNote);
+    }
+    return fallbackResult;
+  }
 }

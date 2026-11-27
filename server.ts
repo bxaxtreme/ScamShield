@@ -125,6 +125,27 @@ async function startServer() {
     }
   });
 
+  // Ensure unknown /api/* endpoints always return JSON, never empty or HTML
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  // Global Express JSON error handler (prevents empty response on oversized/malformed JSON)
+  app.use(
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Unexpected server error while processing your request.';
+      res.status(400).json({ error: msg });
+    }
+  );
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },

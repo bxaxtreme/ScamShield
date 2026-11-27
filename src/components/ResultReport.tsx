@@ -442,7 +442,7 @@ export function ResultReport({
                       </p>
                     )}
                     {urlRep.fetchError && (
-                      <p className="text-xs text-[#6B7280] dark:text-slate-400">
+                      <p className="rounded-lg border border-[#FDE68A] dark:border-amber-900 bg-[#FFFBEB] dark:bg-amber-950/40 px-3 py-2 text-xs font-medium text-[#92400E] dark:text-amber-200">
                         {urlRep.fetchError}
                       </p>
                     )}

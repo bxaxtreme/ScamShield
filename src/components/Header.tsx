@@ -6,12 +6,14 @@ interface HeaderProps {
   strings: UiStrings;
   onJumpToChecker: () => void;
   onOpenDrawer: () => void;
+  onGoHome?: () => void;
 }
 
 export function Header({
   strings,
   onJumpToChecker,
   onOpenDrawer,
+  onGoHome,
 }: HeaderProps) {
   const [hidden, setHidden] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -50,12 +52,13 @@ export function Header({
           : 'bg-[#FAF9F6] dark:bg-slate-950'
       }`}
     >
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-4 py-3 sm:px-6">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-3 sm:px-6 lg:px-10">
         {/* Zone 1: Single-line brand wordmark */}
         <a
           href="#hero"
           onClick={(e) => {
             e.preventDefault();
+            onGoHome?.();
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           className="font-display inline-flex items-center gap-2.5 text-xl font-bold tracking-tight text-[#111827] dark:text-slate-100 whitespace-nowrap shrink-0"
@@ -70,7 +73,7 @@ export function Header({
           className="hidden md:flex items-center gap-6 text-sm font-medium text-[#4B5563] dark:text-slate-300"
         >
           <a
-            href="#problem"
+            href="#about"
             className="py-2 hover:text-[#111827] dark:hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
             {strings.navProblem}

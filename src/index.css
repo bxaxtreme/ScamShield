@@ -238,6 +238,39 @@
   animation: markerHighlight calc(280ms * var(--anim-speed)) var(--anim-ease) both;
 }
 
+/* Side & Scroll Scam Red Lights animations */
+@keyframes redBeaconPulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.92);
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.5);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+    box-shadow: 0 0 14px 4px rgba(220, 38, 38, 0.45);
+  }
+}
+
+.scam-red-light {
+  background-color: #dc2626;
+  animation: redBeaconPulse 1.8s ease-in-out infinite;
+}
+
+@keyframes scamEdgeFlash {
+  0%, 100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.scam-card-red-beam {
+  background: linear-gradient(180deg, transparent 0%, #dc2626 50%, transparent 100%);
+  animation: scamEdgeFlash 2.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -257,7 +290,9 @@
   .laser-scan-bar,
   .marquee-track-left,
   .marquee-track-right,
-  .evidence-chip-anim {
+  .evidence-chip-anim,
+  .scam-red-light,
+  .scam-card-red-beam {
     animation: none !important;
   }
 }

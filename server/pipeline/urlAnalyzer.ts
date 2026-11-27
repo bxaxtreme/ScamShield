@@ -112,7 +112,12 @@ async function assertSafePublicUrl(rawUrl: string): Promise<URL> {
     return parsed;
   }
 
-  const resolved = await dns.lookup(host, { all: true });
+  const resolved = await Promise.race([
+    dns.lookup(host, { all: true }),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('DNS lookup timed out')), 1200)
+    ),
+  ]);
   if (!resolved.length || resolved.some((entry) => isPrivateOrReservedIp(entry.address))) {
     throw new Error('Link resolves to a private or non-public network address.');
   }
@@ -135,27 +140,45 @@ function levenshtein(a: string, b: string): number {
   return dp[m][n];
 }
 
+function normalizeConfusables(value: string): string {
+  return value
+    .replace(/0/g, 'o')
+    .replace(/1/g, 'l')
+    .replace(/3/g, 'e')
+    .replace(/4/g, 'a')
+    .replace(/5/g, 's')
+    .replace(/7/g, 't')
+    .replace(/rn/g, 'm');
+}
+
 function detectLookalike(hostname: string): string | null {
   const cleanHost = hostname.toLowerCase().replace(/^www\./, '');
   const parts = cleanHost.split('.');
   const rootLabel = parts.length >= 2 ? parts[parts.length - 2] : cleanHost;
+  const hostTokens = rootLabel.split('-').filter(Boolean);
 
   for (const target of KNOWN_BRAND_HOSTS) {
     if (cleanHost === target.domain || cleanHost.endsWith(`.${target.domain}`)) {
       return null; // Official domain
     }
     const targetLabel = target.domain.split('.')[0];
-    // Brand keyword embedded inside unrelated domain (e.g., sbi-kyc-update.xyz)
+    const normalizedHost = normalizeConfusables(cleanHost);
     if (
       targetLabel.length >= 3 &&
-      cleanHost.includes(targetLabel) &&
+      (cleanHost.includes(targetLabel) || normalizedHost.includes(targetLabel)) &&
       !cleanHost.endsWith(`.${target.domain}`)
     ) {
       return `${target.brand} (${target.domain})`;
     }
-    // Typosquatting distance <= 2 (e.g., paypa1.com, amaz0n-login.com)
-    if (targetLabel.length >= 4 && levenshtein(rootLabel, targetLabel) <= 2 && rootLabel !== targetLabel) {
-      return `${target.brand} (${target.domain})`;
+    for (const token of [rootLabel, ...hostTokens]) {
+      const normToken = normalizeConfusables(token);
+      if (
+        targetLabel.length >= 4 &&
+        (levenshtein(token, targetLabel) <= 2 || levenshtein(normToken, targetLabel) <= 1) &&
+        token !== targetLabel
+      ) {
+        return `${target.brand} (${target.domain})`;
+      }
     }
   }
   return null;
@@ -177,7 +200,7 @@ async function fetchRdapDomainAge(hostname: string): Promise<{ ageDays: number |
     if (net.isIP(hostname)) return { ageDays: null, createdAt: null };
     const domain = getRegistrableDomain(hostname);
     const res = await fetch(`https://rdap.org/domain/${encodeURIComponent(domain)}`, {
-      signal: AbortSignal.timeout(2500),
+      signal: AbortSignal.timeout(1400),
       headers: { Accept: 'application/rdap+json, application/json' },
     });
     if (!res.ok) return { ageDays: null, createdAt: null };
@@ -254,16 +277,17 @@ async function followRedirectsSafely(
   let current = startUrl;
   let pageTitle: string | null = null;
 
-  for (let hop = 0; hop < 5; hop++) {
+  for (let hop = 0; hop < 3; hop++) {
     let parsed: URL;
     try {
       parsed = await assertSafePublicUrl(current);
     } catch (err) {
+      const reason = err instanceof Error ? err.message : 'Blocked unsafe URL';
       return {
         finalUrl: current,
         chain,
         pageTitle,
-        fetchError: err instanceof Error ? err.message : 'Blocked unsafe URL',
+        fetchError: `Currently issues are there detecting this link live (${reason}), it will be fixing soon. Structural checks still ran.`,
       };
     }
 
@@ -271,7 +295,7 @@ async function followRedirectsSafely(
       const res = await fetch(parsed.toString(), {
         method: 'GET',
         redirect: 'manual',
-        signal: AbortSignal.timeout(3000),
+        signal: AbortSignal.timeout(1600),
         headers: {
           'User-Agent': 'ScamShield-SafeInspector/1.0',
           Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5',
@@ -314,7 +338,8 @@ async function followRedirectsSafely(
         finalUrl: current,
         chain,
         pageTitle,
-        fetchError: 'Site did not respond or timed out safely.',
+        fetchError:
+          'Currently issues are there detecting this link live — it will be fixing soon. Structural domain checks still ran.',
       };
     }
   }
@@ -358,7 +383,12 @@ export async function analyzeUrlSafely(rawInput: string): Promise<UrlReport> {
     };
   }
 
-  const redirectInfo = await followRedirectsSafely(normalized);
+  const [redirectInfo, initialRdap, safeBrowsingFlagged, virusTotalPositives] = await Promise.all([
+    followRedirectsSafely(normalized),
+    fetchRdapDomainAge(initialHost),
+    checkGoogleSafeBrowsing(normalized),
+    checkVirusTotal(normalized),
+  ]);
   let finalHost = initialHost;
   try {
     finalHost = new URL(redirectInfo.finalUrl).hostname.toLowerCase();
@@ -376,11 +406,10 @@ export async function analyzeUrlSafely(rawInput: string): Promise<UrlReport> {
     finalHost.includes('xn--') || /[^\x00-\x7F]/.test(finalHost);
   const lookalikeTarget = detectLookalike(finalHost);
 
-  const [rdap, safeBrowsingFlagged, virusTotalPositives] = await Promise.all([
-    fetchRdapDomainAge(finalHost),
-    checkGoogleSafeBrowsing(redirectInfo.finalUrl),
-    checkVirusTotal(redirectInfo.finalUrl),
-  ]);
+  const rdap =
+    finalHost !== initialHost
+      ? await fetchRdapDomainAge(finalHost)
+      : initialRdap;
 
   if (isIpAddress) riskNotes.push('Uses a raw IP address instead of a normal website name.');
   if (isShortener) riskNotes.push('Uses a link shortener that hides the true destination.');

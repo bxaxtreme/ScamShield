@@ -1,4 +1,4 @@
-import { Type } from '@google/genai';
+import { ThinkingLevel, Type } from '@google/genai';
 import type { BoundingBox, ExtractedEntities } from '../../src/types/scamshield.ts';
 import { GEMINI_MODEL, getGeminiClient } from '../lib/geminiClient.ts';
 
@@ -114,6 +114,7 @@ export async function extractFromScreenshot(
       ],
     },
     config: {
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,

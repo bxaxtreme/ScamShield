@@ -16,12 +16,12 @@ interface NavigationChromeProps {
 
 const SPY_SECTIONS = [
   { id: 'hero', labelEn: 'Top', labelHi: 'शीर्ष' },
-  { id: 'problem', labelEn: 'Problem', labelHi: 'समस्या' },
+  { id: 'about', labelEn: 'About', labelHi: 'परिचय' },
+  { id: 'problem', labelEn: 'Scam Signs', labelHi: 'खतरे' },
   { id: 'how-it-works', labelEn: 'How it works', labelHi: 'प्रक्रिया' },
-  { id: 'features', labelEn: 'Features', labelHi: 'विशेषताएं' },
-  { id: 'showcase', labelEn: 'Showcase', labelHi: 'उदाहरण' },
   { id: 'checker', labelEn: 'Checker', labelHi: 'जांच' },
-  { id: 'examples', labelEn: 'Test Cases', labelHi: 'परीक्षण' },
+  { id: 'examples', labelEn: 'Test Cases', labelHi: 'उदाहरण' },
+  { id: 'reviews', labelEn: 'Reviews', labelHi: 'समीक्षाएं' },
   { id: 'faq', labelEn: 'FAQ', labelHi: 'सवाल' },
 ];
 
@@ -155,13 +155,36 @@ export function NavigationChrome({
         />
       </div>
 
-      {/* 2. Side Navigation Dots (Scroll-Spy on large screens) */}
+      {/* 2A. Left Side Scroll Scam Red-Light Radar Rail */}
+      <div
+        aria-hidden="true"
+        className="hidden 2xl:flex fixed left-5 top-1/2 -translate-y-1/2 z-20 flex-col items-center pointer-events-none"
+      >
+        <div className="relative h-64 w-1 rounded-full bg-[#E2DDD3] dark:bg-slate-800 overflow-visible">
+          <div
+            className="absolute inset-x-0 top-0 rounded-full bg-gradient-to-b from-[#DC2626] via-[#EF4444] to-[#1D4ED8] origin-top"
+            style={{
+              height: '100%',
+              transform: `scaleY(${Math.max(0.06, scrollProgress)})`,
+            }}
+          />
+          <span
+            className="scam-red-light absolute -left-1.5 h-4 w-4 rounded-full border-2 border-white dark:border-slate-950"
+            style={{
+              top: `calc(${Math.round(scrollProgress * 100)}% - 8px)`,
+            }}
+          />
+        </div>
+      </div>
+
+      {/* 2B. Right Side Navigation Dots + Red Alert Indicators */}
       <nav
         aria-label="Section quick navigation"
-        className="hidden xl:flex fixed right-5 top-1/2 -translate-y-1/2 z-30 flex-col gap-2.5"
+        className="hidden 2xl:flex fixed right-5 top-1/2 -translate-y-1/2 z-30 flex-col gap-2.5"
       >
         {SPY_SECTIONS.map((sec) => {
           const active = activeSection === sec.id;
+          const isScamZone = sec.id === 'problem' || sec.id === 'showcase';
           const label = uiLanguage === 'hi' ? sec.labelHi : sec.labelEn;
           return (
             <a
@@ -176,8 +199,12 @@ export function NavigationChrome({
               </span>
               <span
                 className={`block rounded-full transition-transform ${
-                  active
+                  active && isScamZone
+                    ? 'scam-red-light h-3.5 w-3.5'
+                    : active
                     ? 'h-3 w-3 bg-[#1D4ED8] dark:bg-blue-400 scale-110'
+                    : isScamZone
+                    ? 'h-2.5 w-2.5 bg-[#DC2626]/70 group-hover:bg-[#DC2626]'
                     : 'h-2 w-2 bg-[#CBD5E1] dark:bg-slate-600 group-hover:bg-[#64748B]'
                 }`}
               />
