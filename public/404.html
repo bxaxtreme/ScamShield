@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ScamShield — Redirecting</title>
+    <script>
+      // Preserve hash/path cleanly on GitHub Pages relative project subpaths
+      (function () {
+        var base = window.location.pathname.split('/').slice(0, 2).join('/');
+        var target = (base && base !== '/' ? base : '') + '/' + (window.location.hash || '');
+        window.location.replace(target);
+      })();
+    </script>
+  </head>
+  <body>
+    <p>Redirecting to <a href="./">ScamShield</a>...</p>
+  </body>
+</html>
